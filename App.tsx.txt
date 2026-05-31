@@ -1,0 +1,832 @@
+import { useState, useEffect } from "react";
+
+const GOVT_RATIO = 0.6;
+const SELF_RATIO = 0.4;
+const DAILY_LIMIT = 200;
+const MONTHLY_LIMIT = 1000;
+const STORAGE_KEY = "tct_plus_data";
+
+function getMonthKey() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+function getTodayKey() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(
+    2,
+    "0"
+  )}-${String(d.getDate()).padStart(2, "0")}`;
+}
+function fmt(n) {
+  return Number(n).toLocaleString("th-TH", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+function fmtShort(n) {
+  return Number(n).toLocaleString("th-TH", {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  });
+}
+
+function loadData() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+function saveData(data) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+}
+
+function initOrMigrate() {
+  const existing = loadData();
+  const monthKey = getMonthKey();
+  const todayKey = getTodayKey();
+
+  if (!existing) {
+    return {
+      monthKey,
+      todayKey,
+      govtUsedToday: 0,
+      govtUsedMonth: 0,
+      history: [],
+    };
+  }
+
+  let { govtUsedToday, govtUsedMonth, history = [] } = existing;
+
+  // รีเซ็ตอัตโนมัติ: เดือนใหม่
+  if (existing.monthKey !== monthKey) {
+    govtUsedMonth = 0;
+    govtUsedToday = 0;
+  }
+  // รีเซ็ตอัตโนมัติ: วันใหม่
+  if (existing.todayKey !== todayKey) {
+    govtUsedToday = 0;
+  }
+
+  return { monthKey, todayKey, govtUsedToday, govtUsedMonth, history };
+}
+
+export default function App() {
+  const [tab, setTab] = useState("calc"); // "calc" | "history"
+  const [purchaseAmount, setPurchaseAmount] = useState("");
+  const [result, setResult] = useState(null);
+  const [animated, setAnimated] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [showClearConfirm, setShowClearConfirm] = useState(false);
+  const [appData, setAppData] = useState(() => initOrMigrate());
+
+  // Persist whenever appData changes
+  useEffect(() => {
+    saveData(appData);
+  }, [appData]);
+
+  const { govtUsedToday, govtUsedMonth, history } = appData;
+
+  const calculate = () => {
+    const purchase = parseFloat(purchaseAmount) || 0;
+    if (purchase <= 0) return;
+
+    const remainingToday = Math.max(0, DAILY_LIMIT - govtUsedToday);
+    const remainingMonth = Math.max(0, MONTHLY_LIMIT - govtUsedMonth);
+    const availableGovt = Math.min(remainingToday, remainingMonth);
+
+    const idealGovt = purchase * GOVT_RATIO;
+    const actualGovt = Math.min(idealGovt, availableGovt);
+    const adjustedPurchase = actualGovt > 0 ? actualGovt / GOVT_RATIO : 0;
+    const selfPay = adjustedPurchase * SELF_RATIO;
+    const isFullCoverage = adjustedPurchase >= purchase - 0.01;
+
+    setResult({
+      purchase,
+      walletTopUp: Math.ceil(selfPay * 100) / 100,
+      govtPays: Math.floor(actualGovt * 100) / 100,
+      selfPay: Math.ceil(selfPay * 100) / 100,
+      totalTransaction: Math.floor(adjustedPurchase * 100) / 100,
+      isFullCoverage,
+    });
+    setSaved(false);
+    setAnimated(false);
+    setTimeout(() => setAnimated(true), 50);
+  };
+
+  const handleSave = () => {
+    if (!result || saved) return;
+    const now = new Date();
+    const entry = {
+      id: Date.now(),
+      time: now.toLocaleString("th-TH", { hour: "2-digit", minute: "2-digit" }),
+      date: now.toLocaleDateString("th-TH", { day: "numeric", month: "short" }),
+      purchase: result.isFullCoverage
+        ? result.purchase
+        : result.totalTransaction,
+      govtPays: result.govtPays,
+      selfPay: result.selfPay,
+    };
+    setAppData((prev) => ({
+      ...prev,
+      govtUsedToday: Math.min(
+        DAILY_LIMIT,
+        prev.govtUsedToday + result.govtPays
+      ),
+      govtUsedMonth: Math.min(
+        MONTHLY_LIMIT,
+        prev.govtUsedMonth + result.govtPays
+      ),
+      history: [entry, ...prev.history].slice(0, 50),
+    }));
+    setSaved(true);
+    setResult(null);
+    setPurchaseAmount("");
+  };
+
+  const handleClearHistory = () => {
+    setAppData((prev) => ({
+      ...prev,
+      history: [],
+      govtUsedToday: 0,
+      govtUsedMonth: 0,
+    }));
+    setShowClearConfirm(false);
+  };
+
+  const remainingToday = Math.max(0, DAILY_LIMIT - govtUsedToday);
+  const remainingMonth = Math.max(0, MONTHLY_LIMIT - govtUsedMonth);
+
+  return (
+    <div
+      style={{
+        minHeight: "100vh",
+        background:
+          "linear-gradient(160deg, #0f2027 0%, #1a3a4a 50%, #0f2027 100%)",
+        fontFamily: "'Sarabun', sans-serif",
+        paddingBottom: 40,
+      }}
+    >
+      <link
+        href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;600;700;800&family=Prompt:wght@700;800&display=swap"
+        rel="stylesheet"
+      />
+
+      {/* Header */}
+      <div
+        style={{
+          background:
+            "linear-gradient(135deg, rgba(245,166,35,0.15), rgba(247,208,106,0.08))",
+          borderBottom: "1px solid rgba(255,255,255,0.08)",
+          padding: "20px 16px 16px",
+          textAlign: "center",
+        }}
+      >
+        <div
+          style={{
+            display: "inline-block",
+            background: "linear-gradient(90deg, #f5a623, #f7d06a)",
+            borderRadius: 40,
+            padding: "4px 16px",
+            fontSize: 11,
+            fontWeight: 700,
+            color: "#1a1a1a",
+            letterSpacing: 2,
+            marginBottom: 8,
+            textTransform: "uppercase",
+          }}
+        >
+          โครงการรัฐบาล
+        </div>
+        <h1
+          style={{
+            fontFamily: "'Prompt', sans-serif",
+            fontSize: "clamp(22px, 5vw, 30px)",
+            fontWeight: 800,
+            color: "#fff",
+            margin: 0,
+          }}
+        >
+          🇹🇭 ไทยช่วยไทยพลัส
+        </h1>
+        <p style={{ color: "#7aa5b8", fontSize: 13, margin: "4px 0 0" }}>
+          คำนวณเงินเติม Wallet เป๋าตัง
+        </p>
+
+        {/* Quota summary bar */}
+        <div
+          style={{
+            display: "flex",
+            gap: 8,
+            justifyContent: "center",
+            marginTop: 14,
+            flexWrap: "wrap",
+          }}
+        >
+          <MiniQuota
+            label="สิทธิ์วันนี้"
+            used={govtUsedToday}
+            max={DAILY_LIMIT}
+          />
+          <MiniQuota
+            label="สิทธิ์เดือนนี้"
+            used={govtUsedMonth}
+            max={MONTHLY_LIMIT}
+          />
+          <div
+            style={{
+              background: "rgba(255,255,255,0.06)",
+              border: "1px solid rgba(255,255,255,0.12)",
+              borderRadius: 10,
+              padding: "6px 12px",
+              textAlign: "center",
+              minWidth: 80,
+            }}
+          >
+            <div style={{ color: "#f7d06a", fontWeight: 700, fontSize: 13 }}>
+              รัฐ 60%
+            </div>
+            <div style={{ color: "#7aa5b8", fontSize: 10 }}>จ่ายเอง 40%</div>
+          </div>
+        </div>
+      </div>
+
+      {/* Tabs */}
+      <div
+        style={{
+          display: "flex",
+          maxWidth: 480,
+          margin: "0 auto",
+          padding: "12px 16px 0",
+        }}
+      >
+        {[
+          { id: "calc", label: "🔢 คำนวณ" },
+          { id: "history", label: `📋 ประวัติ (${history.length})` },
+        ].map((t) => (
+          <button
+            key={t.id}
+            onClick={() => setTab(t.id)}
+            style={{
+              flex: 1,
+              background:
+                tab === t.id ? "rgba(245,166,35,0.15)" : "transparent",
+              border: "none",
+              borderBottom:
+                tab === t.id
+                  ? "2px solid #f5a623"
+                  : "2px solid rgba(255,255,255,0.08)",
+              color: tab === t.id ? "#f7d06a" : "#7aa5b8",
+              padding: "10px",
+              fontSize: 14,
+              fontWeight: tab === t.id ? 700 : 400,
+              fontFamily: "'Sarabun', sans-serif",
+              cursor: "pointer",
+              transition: "all 0.2s",
+            }}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      <div style={{ maxWidth: 480, margin: "0 auto", padding: "16px" }}>
+        {/* ===== CALC TAB ===== */}
+        {tab === "calc" && (
+          <>
+            <div
+              style={{
+                background: "rgba(255,255,255,0.04)",
+                border: "1px solid rgba(255,255,255,0.1)",
+                borderRadius: 18,
+                padding: "20px",
+                marginBottom: 14,
+              }}
+            >
+              <label
+                style={{
+                  display: "block",
+                  color: "#c5dce8",
+                  fontSize: 13,
+                  fontWeight: 600,
+                  marginBottom: 8,
+                }}
+              >
+                🛒 ยอดซื้อในครั้งนี้ (บาท)
+              </label>
+              <input
+                type="number"
+                min="0"
+                placeholder="เช่น 500"
+                value={purchaseAmount}
+                onChange={(e) => {
+                  setPurchaseAmount(e.target.value);
+                  setResult(null);
+                  setSaved(false);
+                }}
+                onKeyDown={(e) => e.key === "Enter" && calculate()}
+                style={{
+                  width: "100%",
+                  background: "rgba(255,255,255,0.07)",
+                  border: "1px solid rgba(255,255,255,0.15)",
+                  borderRadius: 12,
+                  padding: "14px",
+                  fontSize: 20,
+                  color: "#fff",
+                  fontFamily: "'Prompt', sans-serif",
+                  fontWeight: 700,
+                  outline: "none",
+                  boxSizing: "border-box",
+                }}
+                onFocus={(e) => (e.target.style.borderColor = "#f5a623")}
+                onBlur={(e) =>
+                  (e.target.style.borderColor = "rgba(255,255,255,0.15)")
+                }
+              />
+              <button
+                onClick={calculate}
+                style={{
+                  width: "100%",
+                  marginTop: 12,
+                  background: "linear-gradient(135deg, #f5a623, #f7d06a)",
+                  color: "#1a1a1a",
+                  border: "none",
+                  borderRadius: 12,
+                  padding: "14px",
+                  fontSize: 16,
+                  fontWeight: 700,
+                  fontFamily: "'Sarabun', sans-serif",
+                  cursor: "pointer",
+                }}
+                onMouseDown={(e) => (e.currentTarget.style.opacity = "0.8")}
+                onMouseUp={(e) => (e.currentTarget.style.opacity = "1")}
+              >
+                คำนวณ 🔢
+              </button>
+            </div>
+
+            {/* Result */}
+            {result && (
+              <div
+                style={{
+                  opacity: animated ? 1 : 0,
+                  transform: animated ? "translateY(0)" : "translateY(12px)",
+                  transition: "opacity 0.35s, transform 0.35s",
+                }}
+              >
+                {/* Big number */}
+                <div
+                  style={{
+                    background: result.isFullCoverage
+                      ? "linear-gradient(135deg, #11998e, #38ef7d)"
+                      : "linear-gradient(135deg, #f5a623, #f7d06a)",
+                    borderRadius: 18,
+                    padding: "20px",
+                    textAlign: "center",
+                    marginBottom: 12,
+                  }}
+                >
+                  <div
+                    style={{
+                      fontSize: 13,
+                      color: "rgba(0,0,0,0.55)",
+                      fontWeight: 600,
+                    }}
+                  >
+                    💳 ต้องเติมเงินเข้า Wallet
+                  </div>
+                  <div
+                    style={{
+                      fontFamily: "'Prompt', sans-serif",
+                      fontSize: "clamp(40px,10vw,56px)",
+                      fontWeight: 800,
+                      color: "#1a1a1a",
+                      lineHeight: 1.1,
+                    }}
+                  >
+                    {fmt(result.walletTopUp)}
+                  </div>
+                  <div style={{ fontSize: 14, color: "rgba(0,0,0,0.5)" }}>
+                    บาท
+                  </div>
+                  {!result.isFullCoverage && (
+                    <div
+                      style={{
+                        marginTop: 10,
+                        background: "rgba(0,0,0,0.12)",
+                        borderRadius: 8,
+                        padding: "8px 12px",
+                        fontSize: 12,
+                        color: "#5a3e00",
+                        fontWeight: 600,
+                      }}
+                    >
+                      ⚠️ สิทธิ์รัฐถูกจำกัด — ซื้อได้สูงสุด{" "}
+                      {fmt(result.totalTransaction)} บาท
+                    </div>
+                  )}
+                </div>
+
+                {/* Breakdown */}
+                <div
+                  style={{
+                    background: "rgba(255,255,255,0.04)",
+                    border: "1px solid rgba(255,255,255,0.1)",
+                    borderRadius: 14,
+                    overflow: "hidden",
+                    marginBottom: 12,
+                  }}
+                >
+                  <SummaryRow
+                    label="ยอดซื้อ"
+                    value={fmt(
+                      result.isFullCoverage
+                        ? result.purchase
+                        : result.totalTransaction
+                    )}
+                    color="#fff"
+                  />
+                  <SummaryRow
+                    label="รัฐออกให้ (60%)"
+                    value={fmt(result.govtPays)}
+                    color="#38ef7d"
+                  />
+                  <SummaryRow
+                    label="จ่ายเอง (40%)"
+                    value={fmt(result.selfPay)}
+                    color="#f7d06a"
+                    highlight
+                  />
+                </div>
+
+                {/* Save button */}
+                <button
+                  onClick={handleSave}
+                  style={{
+                    width: "100%",
+                    background: saved
+                      ? "rgba(56,239,125,0.12)"
+                      : "rgba(56,239,125,0.2)",
+                    border: `1px solid ${
+                      saved ? "rgba(56,239,125,0.3)" : "#38ef7d"
+                    }`,
+                    borderRadius: 12,
+                    padding: "13px",
+                    color: saved ? "#38ef7d" : "#38ef7d",
+                    fontSize: 15,
+                    fontWeight: 700,
+                    fontFamily: "'Sarabun', sans-serif",
+                    cursor: saved ? "default" : "pointer",
+                    transition: "all 0.2s",
+                  }}
+                >
+                  {saved ? "✅ บันทึกแล้ว" : "➕ บันทึกการซื้อครั้งนี้"}
+                </button>
+                {!saved && (
+                  <p
+                    style={{
+                      textAlign: "center",
+                      color: "#5a7a8a",
+                      fontSize: 11,
+                      marginTop: 6,
+                    }}
+                  >
+                    กดบันทึกเพื่ออัปเดตยอดสะสมสิทธิ์รัฐ
+                  </p>
+                )}
+              </div>
+            )}
+
+            {saved && (
+              <div
+                style={{
+                  marginTop: 10,
+                  background: "rgba(56,239,125,0.07)",
+                  border: "1px solid rgba(56,239,125,0.2)",
+                  borderRadius: 12,
+                  padding: "12px 16px",
+                  textAlign: "center",
+                }}
+              >
+                <div
+                  style={{ color: "#38ef7d", fontWeight: 700, fontSize: 14 }}
+                >
+                  ✅ อัปเดตยอดสะสมแล้ว
+                </div>
+                <div style={{ color: "#7aa5b8", fontSize: 12, marginTop: 4 }}>
+                  สิทธิ์รัฐวันนี้เหลือ {fmtShort(remainingToday)} ฿ ·
+                  เดือนนี้เหลือ {fmtShort(remainingMonth)} ฿
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        {/* ===== HISTORY TAB ===== */}
+        {tab === "history" && (
+          <>
+            {history.length === 0 ? (
+              <div
+                style={{
+                  textAlign: "center",
+                  padding: "48px 0",
+                  color: "#5a7a8a",
+                }}
+              >
+                <div style={{ fontSize: 40, marginBottom: 12 }}>📋</div>
+                <div style={{ fontSize: 14 }}>ยังไม่มีประวัติการซื้อ</div>
+                <div style={{ fontSize: 12, marginTop: 4 }}>
+                  กดคำนวณ แล้วกด "บันทึกการซื้อ" เพื่อเก็บประวัติ
+                </div>
+              </div>
+            ) : (
+              <>
+                {/* Monthly summary */}
+                <div
+                  style={{
+                    background: "rgba(247,208,106,0.07)",
+                    border: "1px solid rgba(247,208,106,0.2)",
+                    borderRadius: 14,
+                    padding: "14px 16px",
+                    marginBottom: 14,
+                  }}
+                >
+                  <div
+                    style={{
+                      color: "#f7d06a",
+                      fontWeight: 700,
+                      fontSize: 13,
+                      marginBottom: 10,
+                    }}
+                  >
+                    📊 สรุปเดือนนี้
+                  </div>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <StatBox
+                      label="รัฐออกให้รวม"
+                      value={`${fmtShort(govtUsedMonth)} ฿`}
+                      max={`/ 1,000 ฿`}
+                      color="#38ef7d"
+                    />
+                    <StatBox
+                      label="จ่ายเองรวม"
+                      value={`${fmtShort(
+                        history.reduce((s, h) => s + h.selfPay, 0)
+                      )} ฿`}
+                      color="#f7d06a"
+                    />
+                    <StatBox
+                      label="ซื้อทั้งหมด"
+                      value={`${history.length} ครั้ง`}
+                      color="#93b5c6"
+                    />
+                  </div>
+                </div>
+
+                {/* History list */}
+                <div
+                  style={{ display: "flex", flexDirection: "column", gap: 8 }}
+                >
+                  {history.map((h, i) => (
+                    <div
+                      key={h.id}
+                      style={{
+                        background: "rgba(255,255,255,0.04)",
+                        border: "1px solid rgba(255,255,255,0.09)",
+                        borderRadius: 12,
+                        padding: "12px 14px",
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                      }}
+                    >
+                      <div>
+                        <div style={{ color: "#7aa5b8", fontSize: 11 }}>
+                          {h.date} · {h.time}
+                        </div>
+                        <div
+                          style={{
+                            color: "#fff",
+                            fontWeight: 700,
+                            fontSize: 15,
+                            marginTop: 2,
+                          }}
+                        >
+                          {fmt(h.purchase)} ฿
+                        </div>
+                        <div style={{ display: "flex", gap: 10, marginTop: 3 }}>
+                          <span style={{ color: "#38ef7d", fontSize: 11 }}>
+                            รัฐ {fmtShort(h.govtPays)} ฿
+                          </span>
+                          <span style={{ color: "#f7d06a", fontSize: 11 }}>
+                            จ่ายเอง {fmtShort(h.selfPay)} ฿
+                          </span>
+                        </div>
+                      </div>
+                      <div
+                        style={{
+                          background: "rgba(56,239,125,0.1)",
+                          border: "1px solid rgba(56,239,125,0.2)",
+                          borderRadius: 8,
+                          padding: "6px 10px",
+                          textAlign: "center",
+                        }}
+                      >
+                        <div
+                          style={{
+                            color: "#38ef7d",
+                            fontWeight: 800,
+                            fontSize: 16,
+                          }}
+                        >
+                          #{history.length - i}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Clear button */}
+                <div style={{ marginTop: 16, textAlign: "center" }}>
+                  {!showClearConfirm ? (
+                    <button
+                      onClick={() => setShowClearConfirm(true)}
+                      style={{
+                        background: "transparent",
+                        border: "1px solid rgba(255,100,100,0.3)",
+                        borderRadius: 10,
+                        color: "#ff8080",
+                        padding: "9px 20px",
+                        fontSize: 13,
+                        fontFamily: "'Sarabun', sans-serif",
+                        cursor: "pointer",
+                      }}
+                    >
+                      🗑️ ล้างประวัติและยอดสะสมทั้งหมด
+                    </button>
+                  ) : (
+                    <div
+                      style={{
+                        background: "rgba(255,80,80,0.08)",
+                        border: "1px solid rgba(255,80,80,0.2)",
+                        borderRadius: 12,
+                        padding: "14px",
+                      }}
+                    >
+                      <div
+                        style={{
+                          color: "#ff8080",
+                          fontSize: 13,
+                          marginBottom: 10,
+                        }}
+                      >
+                        ยืนยันลบข้อมูลทั้งหมด?
+                      </div>
+                      <div
+                        style={{
+                          display: "flex",
+                          gap: 8,
+                          justifyContent: "center",
+                        }}
+                      >
+                        <button
+                          onClick={handleClearHistory}
+                          style={{
+                            background: "#ff4040",
+                            border: "none",
+                            borderRadius: 8,
+                            color: "#fff",
+                            padding: "8px 18px",
+                            fontSize: 13,
+                            fontFamily: "'Sarabun', sans-serif",
+                            cursor: "pointer",
+                          }}
+                        >
+                          ยืนยัน
+                        </button>
+                        <button
+                          onClick={() => setShowClearConfirm(false)}
+                          style={{
+                            background: "rgba(255,255,255,0.08)",
+                            border: "none",
+                            borderRadius: 8,
+                            color: "#ccc",
+                            padding: "8px 18px",
+                            fontSize: 13,
+                            fontFamily: "'Sarabun', sans-serif",
+                            cursor: "pointer",
+                          }}
+                        >
+                          ยกเลิก
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+          </>
+        )}
+      </div>
+
+      <div
+        style={{
+          textAlign: "center",
+          color: "#2a4a5a",
+          fontSize: 11,
+          marginTop: 8,
+        }}
+      >
+        ข้อมูลเก็บในเครื่องของคุณเท่านั้น · รีเซ็ตอัตโนมัติต้นเดือน
+      </div>
+    </div>
+  );
+}
+
+function MiniQuota({ label, used, max }) {
+  const pct = Math.min(100, (used / max) * 100);
+  const remaining = Math.max(0, max - used);
+  const color = pct >= 90 ? "#ff6b6b" : pct >= 60 ? "#f5a623" : "#38ef7d";
+  return (
+    <div
+      style={{
+        background: "rgba(255,255,255,0.06)",
+        border: "1px solid rgba(255,255,255,0.12)",
+        borderRadius: 10,
+        padding: "6px 12px",
+        minWidth: 90,
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          marginBottom: 4,
+        }}
+      >
+        <span style={{ color: "#7aa5b8", fontSize: 10 }}>{label}</span>
+        <span style={{ color, fontSize: 10, fontWeight: 700 }}>
+          เหลือ {remaining}฿
+        </span>
+      </div>
+      <div
+        style={{
+          background: "rgba(255,255,255,0.1)",
+          borderRadius: 3,
+          height: 4,
+        }}
+      >
+        <div
+          style={{
+            width: `${pct}%`,
+            background: color,
+            borderRadius: 3,
+            height: "100%",
+            transition: "width 0.5s",
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
+function SummaryRow({ label, value, color, highlight }) {
+  return (
+    <div
+      style={{
+        display: "flex",
+        justifyContent: "space-between",
+        alignItems: "center",
+        padding: "10px 14px",
+        background: highlight ? "rgba(247,208,106,0.06)" : "transparent",
+        borderTop: "1px solid rgba(255,255,255,0.05)",
+      }}
+    >
+      <span style={{ color: "#7aa5b8", fontSize: 14 }}>{label}</span>
+      <span style={{ color, fontWeight: 700, fontSize: 16 }}>{value} ฿</span>
+    </div>
+  );
+}
+
+function StatBox({ label, value, max, color }) {
+  return (
+    <div
+      style={{
+        flex: 1,
+        background: "rgba(255,255,255,0.04)",
+        borderRadius: 10,
+        padding: "8px 10px",
+        textAlign: "center",
+      }}
+    >
+      <div style={{ color, fontWeight: 700, fontSize: 14 }}>{value}</div>
+      {max && <div style={{ color: "#5a7a8a", fontSize: 10 }}>{max}</div>}
+      <div style={{ color: "#5a7a8a", fontSize: 10, marginTop: 2 }}>
+        {label}
+      </div>
+    </div>
+  );
+}
+
